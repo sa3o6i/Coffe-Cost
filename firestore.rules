@@ -1,0 +1,32 @@
+rules_version = '2';
+// قواعد الحماية: فقط حسابات Google المذكورة تقرأ وتعدّل بيانات الأسرة.
+// استبدل العناوين بإيميلات أفراد الأسرة (بأحرف صغيرة)، ثم انشرها من Firestore ← Rules ← Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isFamily() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() in [
+          'person1@gmail.com',
+          'person2@gmail.com'
+        ];
+    }
+    // المستند يحمل معرّفه نفسه، وحجمه معقول (لا يتجاوز 200 حقل)
+    function validItem(id) {
+      return request.resource.data.id == id && request.resource.data.size() <= 200;
+    }
+
+    match /spaces/{space}/products/{id} {
+      allow read, delete: if isFamily();
+      allow create, update: if isFamily() && validItem(id);
+    }
+    match /spaces/{space}/recipes/{id} {
+      allow read, delete: if isFamily();
+      allow create, update: if isFamily() && validItem(id);
+    }
+    match /spaces/{space}/meta/settings {
+      allow read, write: if isFamily();
+    }
+    // أي مسار آخر مرفوض تلقائيًا
+  }
+}
