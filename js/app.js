@@ -185,6 +185,9 @@
       parts.push(U.note('<strong>الحفظ المحلي غير متاح</strong> (ربما نافذة خاصة أو تخزين محظور). يمكنك العمل، لكن البيانات لن تبقى بعد الإغلاق؛ صدّر نسخة احتياطية قبل الخروج.', 'warn'));
     else if (App.loadInfo.error === 'corrupt')
       parts.push(U.note('تعذّرت قراءة البيانات المحفوظة سابقًا لأنها تالفة، فعُرضت البيانات التجريبية. لن تُستبدل البيانات القديمة حتى تحفظ تعديلًا جديدًا.', 'warn'));
+    const foot = U.$('#foot');
+    if (foot) foot.textContent = 'الأسعار بالريال السعودي. ' + (App.cloud ? 'البيانات مشتركة ومحفوظة على الإنترنت.' : 'البيانات محفوظة في هذا المتصفح فقط.');
+    if (App.cloud && App.cloud.state !== 'ready') { el.innerHTML = parts.join(''); return; } // لم تُحمَّل البيانات المشتركة بعد
     if (App.hasDemo() && App.current !== 'data')
       parts.push(
         U.note(
