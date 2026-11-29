@@ -17,7 +17,8 @@
         <dl class="kv compact"><div><dt>الحساب</dt><dd dir="ltr">${esc((App.cloud.user && App.cloud.user.email) || '—')}</dd></div>
           <div><dt>المحتوى</dt><dd>${App.data.products.length} منتج، ${App.data.recipes.length} وصفة</dd></div></dl>
         <p class="hint">الاستعادة من نسخة احتياطية، واستعادة البيانات التجريبية، وحذف الكل تؤثر على كل أفراد الأسرة.</p>
-        <div class="row-actions"><button type="button" class="btn" id="cl-out">تسجيل الخروج</button></div>
+        <div class="row-actions"><button type="button" class="btn" id="cl-out">تسجيل الخروج ومسح نسخة هذا الجهاز</button></div>
+        <p class="hint">استخدم تسجيل الخروج على أي جهاز مشترك. تبقى البيانات محفوظة على الإنترنت، وتعود عند تسجيل الدخول مرة أخرى.</p>
       </section>` : ''}
       <section class="panel"${App.cloud ? ' hidden' : ''}>
         <h2 class="panel-title">أين تُحفظ بياناتك؟</h2>

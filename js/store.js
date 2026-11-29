@@ -58,5 +58,15 @@
     }
   }
 
-  root.CoffeeStore = { load, save, loadCalc, saveCalc, isAvailable: () => available };
+  /** مسح البيانات المحلية (عند تسجيل الخروج من وضع المشاركة) */
+  function clear() {
+    try {
+      root.localStorage.removeItem(KEY);
+      root.localStorage.removeItem(CALC_KEY);
+    } catch (e) {
+      /* لا شيء */
+    }
+  }
+
+  root.CoffeeStore = { load, save, clear, loadCalc, saveCalc, isAvailable: () => available };
 })(typeof self !== 'undefined' ? self : this);

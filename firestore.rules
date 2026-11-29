@@ -1,6 +1,7 @@
 rules_version = '2';
 // قواعد الحماية: فقط حسابات Google المذكورة تقرأ وتعدّل بيانات الأسرة.
-// استبدل العناوين بإيميلات أفراد الأسرة (بأحرف صغيرة)، ثم انشرها من Firestore ← Rules ← Publish.
+// استبدل العناوين بإيميلات أفراد الأسرة (بأحرف صغيرة) قبل النشر.
+// لا تضع الإيميلات الحقيقية في هذا الملف داخل مستودع عام.
 service cloud.firestore {
   match /databases/{database}/documents {
     function isFamily() {
@@ -11,21 +12,33 @@ service cloud.firestore {
           'person2@gmail.com'
         ];
     }
-    // المستند يحمل معرّفه نفسه، وحجمه معقول (لا يتجاوز 200 حقل)
-    function validItem(id) {
-      return request.resource.data.id == id && request.resource.data.size() <= 200;
+    // يطابق الحقول التي يقبلها التطبيق (js/model.js)؛ أي حقل آخر يُرفض
+    function productOk(id) {
+      let d = request.resource.data;
+      return d.id == id
+        && d.keys().hasOnly(['id', 'name', 'category', 'packs', 'packSize', 'unit', 'totalPrice', 'extraCost', 'stockQty', 'stockUnit', 'notes', 'updatedAt', 'demo'])
+        && d.name is string && d.name.size() <= 500;
+    }
+    function recipeOk(id) {
+      let d = request.resource.data;
+      return d.id == id
+        && d.keys().hasOnly(['id', 'name', 'coffeeId', 'dose', 'ratio', 'brewType', 'icedSplit', 'waterProductId', 'iceProductId', 'price', 'opCost', 'notes', 'updatedAt', 'demo', 'components'])
+        && d.name is string && d.name.size() <= 500
+        && d.components is list && d.components.size() <= 100;
     }
 
     match /spaces/{space}/products/{id} {
-      allow read, delete: if isFamily();
-      allow create, update: if isFamily() && validItem(id);
+      allow read, delete: if isFamily() && space == 'family';
+      allow create, update: if isFamily() && space == 'family' && productOk(id);
     }
     match /spaces/{space}/recipes/{id} {
-      allow read, delete: if isFamily();
-      allow create, update: if isFamily() && validItem(id);
+      allow read, delete: if isFamily() && space == 'family';
+      allow create, update: if isFamily() && space == 'family' && recipeOk(id);
     }
     match /spaces/{space}/meta/settings {
-      allow read, write: if isFamily();
+      allow read: if isFamily() && space == 'family';
+      allow write: if isFamily() && space == 'family'
+        && request.resource.data.keys().hasOnly(['unitCostDecimals', 'schema']);
     }
     // أي مسار آخر مرفوض تلقائيًا
   }

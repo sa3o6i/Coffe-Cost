@@ -14,7 +14,7 @@ const FAKE = `
   const store = new Map();
   const listeners = [];
   let user = null, authCb = null;
-  const fake = window.__fake = { store, writes: [], deny: false };
+  const fake = window.__fake = { store, writes: [], deny: location.search.includes('deny') };
   const parentOf = (p) => p.slice(0, p.lastIndexOf('/'));
   function fire(l, pending) {
     if (fake.deny) return l.err({ code: 'permission-denied' });
@@ -25,6 +25,8 @@ const FAKE = `
   const listen = (p, isDoc) => (cb, err) => { const l = { p, isDoc, cb, err }; listeners.push(l); setTimeout(() => fire(l, false), 5); return () => listeners.splice(listeners.indexOf(l), 1); };
   const db = {
     enablePersistence: async () => {},
+    terminate: async () => {},
+    clearPersistence: async () => {},
     collection: (p) => ({ onSnapshot: listen(p, false), doc: (id) => ({ path: p + '/' + id }) }),
     doc: (p) => ({ path: p, onSnapshot: listen(p, true) }),
     batch() {
@@ -100,9 +102,14 @@ server.listen(0, async () => {
   const cached = await page.evaluate(() => JSON.parse(localStorage.getItem('coffeeCost.data.v1')).products.find((p) => p.id === 'P001').totalPrice);
   check(cached === 200, 'النسخة المحلية للعمل دون اتصال تحدّثت أيضًا');
 
-  // حساب غير مسموح
-  await page.evaluate(() => (__fake.deny = true));
+  // تسجيل الخروج يمسح نسخة البيانات من هذا المتصفح
   await page.evaluate(() => App.cloud.signOut());
+  await page.waitForSelector('#cl-signin');
+  const left = await page.evaluate(() => localStorage.getItem('coffeeCost.data.v1'));
+  check(left === null, 'تسجيل الخروج يمسح بيانات الأسرة من تخزين المتصفح');
+
+  // حساب غير مسموح
+  await page.goto(url + '?deny#summary');
   await page.click('#cl-signin');
   await page.waitForSelector('#cl-signout');
   check((await page.locator('.gate').innerText()).includes('غير مسموح'), 'حساب غير مضاف للقواعد: رسالة واضحة دون عرض البيانات');

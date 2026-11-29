@@ -12,7 +12,8 @@
 (function (root) {
   'use strict';
   const cfg = root.FIREBASE_CONFIG;
-  if (!cfg) return; // وضع محلي فقط
+  // وضع محلي فقط: دون إعداد، أو عند فتح الملف مباشرة من الجهاز (تسجيل الدخول بـGoogle لا يعمل من file://)
+  if (!cfg || location.protocol === 'file:') return;
 
   const M = root.CoffeeModel, S = root.CoffeeStore, U = root.UI, App = root.App;
   const { esc } = U;
@@ -34,10 +35,12 @@
   let last = { products: new Map(), recipes: new Map(), settings: '' };
   let got = { products: null, recipes: null, settings: undefined };
 
+  /* تحميل متوازٍ مع تنفيذ بالترتيب (async = false) */
   function loadScript(src) {
     return new Promise((res, rej) => {
       const s = document.createElement('script');
       s.src = src;
+      s.async = false;
       s.onload = res;
       s.onerror = () => rej(new Error('تعذّر تحميل ' + src));
       document.head.appendChild(s);
@@ -46,7 +49,7 @@
 
   async function start() {
     try {
-      if (!root.firebase) for (const f of SDK_FILES) await loadScript(`https://www.gstatic.com/firebasejs/${SDK}/${f}`);
+      if (!root.firebase) await Promise.all(SDK_FILES.map((f) => loadScript(`https://www.gstatic.com/firebasejs/${SDK}/${f}`)));
       fb = root.firebase;
       fb.initializeApp(cfg);
       auth = fb.auth();
@@ -143,12 +146,34 @@
     try {
       await auth.signInWithPopup(provider);
     } catch (e) {
-      if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) return auth.signInWithRedirect(provider);
-      if (e && e.code === 'auth/unauthorized-domain') U.alertDialog('<p>عنوان هذا الموقع غير مضاف إلى النطاقات المسموح بها في Firebase (Authentication ← Settings ← Authorized domains).</p>', 'تسجيل الدخول غير مفعّل لهذا العنوان');
-      else if (e && e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') U.toast('تعذّر تسجيل الدخول: ' + (e.message || ''), 'warn');
+      const code = (e && e.code) || '';
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') return auth.signInWithRedirect(provider);
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+      const msg = AUTH_ERRORS[code] || 'حدث خطأ غير متوقع أثناء تسجيل الدخول. أعد المحاولة، وإن تكرر فأرسل هذا الرمز لمن أعدّ الموقع: ' + esc(code || 'unknown');
+      U.alertDialog('<p>' + msg + '</p>', 'تعذّر تسجيل الدخول');
     }
   };
-  cloud.signOut = () => auth.signOut();
+  const AUTH_ERRORS = {
+    'auth/operation-not-allowed': 'تسجيل الدخول بحساب Google غير مفعّل في مشروع Firebase. فعّله من Authentication ← Sign-in method ← Google.',
+    'auth/unauthorized-domain': 'عنوان هذا الموقع غير مضاف إلى النطاقات المسموح بها في Firebase (Authentication ← Settings ← Authorized domains).',
+    'auth/network-request-failed': 'تعذّر الاتصال بالإنترنت. تأكد من الاتصال ثم أعد المحاولة.',
+    'auth/too-many-requests': 'محاولات كثيرة متتالية. انتظر قليلًا ثم أعد المحاولة.',
+    'auth/user-disabled': 'هذا الحساب موقوف في مشروع Firebase.',
+    'auth/internal-error': 'خطأ مؤقت من خدمة تسجيل الدخول. أعد المحاولة بعد قليل.',
+  };
+
+  /*
+   * تسجيل الخروج يمسح نسخة البيانات المحفوظة في هذا المتصفح (التخزين المحلي ونسخة Firestore المؤقتة)،
+   * حتى لا تبقى بيانات الأسرة مقروءة على جهاز مشترك. البيانات نفسها تبقى محفوظة على الإنترنت.
+   */
+  cloud.signOut = async () => {
+    try { await auth.signOut(); } catch (e) { /* نكمل المسح */ }
+    unsub.forEach((u) => u());
+    unsub = [];
+    S.clear();
+    try { await db.terminate(); await db.clearPersistence(); } catch (e) { /* قد لا يدعم المتصفح ذلك */ }
+    location.reload();
+  };
 
   /** بداية مساحة جديدة: رفع بيانات هذا الجهاز، أو التجريبية، أو البدء فارغًا */
   async function initSpace(source) {
