@@ -8,6 +8,8 @@
 <title>تكاليف وصفات القهوة</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://www.gstatic.com">
+<link rel="preconnect" href="https://firestore.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Readex+Pro:wght@500;600&display=swap">
 <style>
 /* Layout: right-hand sidebar on desktop (RTL); sticky top bar with a scrolling nav on mobile.
@@ -399,7 +401,7 @@ textarea { width: 100%; font-family: ui-monospace, Menlo, monospace; font-size: 
   <main class="content">
     <div id="banner"></div>
     <div id="view"></div>
-    <footer class="foot">الأسعار بالريال السعودي. البيانات محفوظة في هذا المتصفح فقط.</footer>
+    <footer class="foot" id="foot">الأسعار بالريال السعودي.</footer>
   </main>
 </div>
 <noscript>هذه الأداة تحتاج تفعيل JavaScript.</noscript>
@@ -1389,7 +1391,17 @@ textarea { width: 100%; font-family: ui-monospace, Menlo, monospace; font-size: 
     }
   }
 
-  root.CoffeeStore = { load, save, loadCalc, saveCalc, isAvailable: () => available };
+  /** مسح البيانات المحلية (عند تسجيل الخروج من وضع المشاركة) */
+  function clear() {
+    try {
+      root.localStorage.removeItem(KEY);
+      root.localStorage.removeItem(CALC_KEY);
+    } catch (e) {
+      /* لا شيء */
+    }
+  }
+
+  root.CoffeeStore = { load, save, clear, loadCalc, saveCalc, isAvailable: () => available };
 })(typeof self !== 'undefined' ? self : this);
 
 /* js/ui.js */
@@ -1793,6 +1805,9 @@ textarea { width: 100%; font-family: ui-monospace, Menlo, monospace; font-size: 
       parts.push(U.note('<strong>الحفظ المحلي غير متاح</strong> (ربما نافذة خاصة أو تخزين محظور). يمكنك العمل، لكن البيانات لن تبقى بعد الإغلاق؛ صدّر نسخة احتياطية قبل الخروج.', 'warn'));
     else if (App.loadInfo.error === 'corrupt')
       parts.push(U.note('تعذّرت قراءة البيانات المحفوظة سابقًا لأنها تالفة، فعُرضت البيانات التجريبية. لن تُستبدل البيانات القديمة حتى تحفظ تعديلًا جديدًا.', 'warn'));
+    const foot = U.$('#foot');
+    if (foot) foot.textContent = 'الأسعار بالريال السعودي. ' + (App.cloud ? 'البيانات مشتركة ومحفوظة على الإنترنت.' : 'البيانات محفوظة في هذا المتصفح فقط.');
+    if (App.cloud && App.cloud.state !== 'ready') { el.innerHTML = parts.join(''); return; } // لم تُحمَّل البيانات المشتركة بعد
     if (App.hasDemo() && App.current !== 'data')
       parts.push(
         U.note(
@@ -1888,7 +1903,8 @@ window.SHARED_SPACE_ID = 'family';
 (function (root) {
   'use strict';
   const cfg = root.FIREBASE_CONFIG;
-  if (!cfg) return; // وضع محلي فقط
+  // وضع محلي فقط: دون إعداد، أو عند فتح الملف مباشرة من الجهاز (تسجيل الدخول بـGoogle لا يعمل من file://)
+  if (!cfg || location.protocol === 'file:') return;
 
   const M = root.CoffeeModel, S = root.CoffeeStore, U = root.UI, App = root.App;
   const { esc } = U;
@@ -1910,10 +1926,12 @@ window.SHARED_SPACE_ID = 'family';
   let last = { products: new Map(), recipes: new Map(), settings: '' };
   let got = { products: null, recipes: null, settings: undefined };
 
+  /* تحميل متوازٍ مع تنفيذ بالترتيب (async = false) */
   function loadScript(src) {
     return new Promise((res, rej) => {
       const s = document.createElement('script');
       s.src = src;
+      s.async = false;
       s.onload = res;
       s.onerror = () => rej(new Error('تعذّر تحميل ' + src));
       document.head.appendChild(s);
@@ -1922,7 +1940,7 @@ window.SHARED_SPACE_ID = 'family';
 
   async function start() {
     try {
-      if (!root.firebase) for (const f of SDK_FILES) await loadScript(`https://www.gstatic.com/firebasejs/${SDK}/${f}`);
+      if (!root.firebase) await Promise.all(SDK_FILES.map((f) => loadScript(`https://www.gstatic.com/firebasejs/${SDK}/${f}`)));
       fb = root.firebase;
       fb.initializeApp(cfg);
       auth = fb.auth();
@@ -2019,12 +2037,34 @@ window.SHARED_SPACE_ID = 'family';
     try {
       await auth.signInWithPopup(provider);
     } catch (e) {
-      if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) return auth.signInWithRedirect(provider);
-      if (e && e.code === 'auth/unauthorized-domain') U.alertDialog('<p>عنوان هذا الموقع غير مضاف إلى النطاقات المسموح بها في Firebase (Authentication ← Settings ← Authorized domains).</p>', 'تسجيل الدخول غير مفعّل لهذا العنوان');
-      else if (e && e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') U.toast('تعذّر تسجيل الدخول: ' + (e.message || ''), 'warn');
+      const code = (e && e.code) || '';
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') return auth.signInWithRedirect(provider);
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+      const msg = AUTH_ERRORS[code] || 'حدث خطأ غير متوقع أثناء تسجيل الدخول. أعد المحاولة، وإن تكرر فأرسل هذا الرمز لمن أعدّ الموقع: ' + esc(code || 'unknown');
+      U.alertDialog('<p>' + msg + '</p>', 'تعذّر تسجيل الدخول');
     }
   };
-  cloud.signOut = () => auth.signOut();
+  const AUTH_ERRORS = {
+    'auth/operation-not-allowed': 'تسجيل الدخول بحساب Google غير مفعّل في مشروع Firebase. فعّله من Authentication ← Sign-in method ← Google.',
+    'auth/unauthorized-domain': 'عنوان هذا الموقع غير مضاف إلى النطاقات المسموح بها في Firebase (Authentication ← Settings ← Authorized domains).',
+    'auth/network-request-failed': 'تعذّر الاتصال بالإنترنت. تأكد من الاتصال ثم أعد المحاولة.',
+    'auth/too-many-requests': 'محاولات كثيرة متتالية. انتظر قليلًا ثم أعد المحاولة.',
+    'auth/user-disabled': 'هذا الحساب موقوف في مشروع Firebase.',
+    'auth/internal-error': 'خطأ مؤقت من خدمة تسجيل الدخول. أعد المحاولة بعد قليل.',
+  };
+
+  /*
+   * تسجيل الخروج يمسح نسخة البيانات المحفوظة في هذا المتصفح (التخزين المحلي ونسخة Firestore المؤقتة)،
+   * حتى لا تبقى بيانات الأسرة مقروءة على جهاز مشترك. البيانات نفسها تبقى محفوظة على الإنترنت.
+   */
+  cloud.signOut = async () => {
+    try { await auth.signOut(); } catch (e) { /* نكمل المسح */ }
+    unsub.forEach((u) => u());
+    unsub = [];
+    S.clear();
+    try { await db.terminate(); await db.clearPersistence(); } catch (e) { /* قد لا يدعم المتصفح ذلك */ }
+    location.reload();
+  };
 
   /** بداية مساحة جديدة: رفع بيانات هذا الجهاز، أو التجريبية، أو البدء فارغًا */
   async function initSpace(source) {
@@ -2133,7 +2173,7 @@ window.SHARED_SPACE_ID = 'family';
         <p class="hint">«الفرق قبل المصاريف غير المحتسبة» ليس صافي ربح: لا يشمل الإيجار والرواتب إلا ما أدخلته كتكلفة تشغيل. أكواب الكيلو كاملة ومقرّبة للأسفل.</p>
         <div class="row-actions">${U.exportButtons('recipes-csv', 'تصدير الملخص CSV')}</div>
       </section>`}
-      ${U.note('بياناتك محفوظة في هذا المتصفح على هذا الجهاز فقط، ولا تتزامن مع أجهزة أخرى. صدّر نسخة احتياطية JSON من <a href="#data">الإعدادات والنسخ</a> بانتظام.', 'info')}
+      ${App.cloud ? U.note('بياناتكم مشتركة ومحفوظة على الإنترنت، وتظهر في أي جهاز تسجّلون الدخول منه. يمكنك أيضًا تصدير نسخة احتياطية JSON من <a href="#data">الإعدادات والنسخ</a>.', 'info') : U.note('بياناتك محفوظة في هذا المتصفح على هذا الجهاز فقط، ولا تتزامن مع أجهزة أخرى. صدّر نسخة احتياطية JSON من <a href="#data">الإعدادات والنسخ</a> بانتظام.', 'info')}
     `;
   }
 
@@ -3178,7 +3218,8 @@ window.SHARED_SPACE_ID = 'family';
         <dl class="kv compact"><div><dt>الحساب</dt><dd dir="ltr">${esc((App.cloud.user && App.cloud.user.email) || '—')}</dd></div>
           <div><dt>المحتوى</dt><dd>${App.data.products.length} منتج، ${App.data.recipes.length} وصفة</dd></div></dl>
         <p class="hint">الاستعادة من نسخة احتياطية، واستعادة البيانات التجريبية، وحذف الكل تؤثر على كل أفراد الأسرة.</p>
-        <div class="row-actions"><button type="button" class="btn" id="cl-out">تسجيل الخروج</button></div>
+        <div class="row-actions"><button type="button" class="btn" id="cl-out">تسجيل الخروج ومسح نسخة هذا الجهاز</button></div>
+        <p class="hint">استخدم تسجيل الخروج على أي جهاز مشترك. تبقى البيانات محفوظة على الإنترنت، وتعود عند تسجيل الدخول مرة أخرى.</p>
       </section>` : ''}
       <section class="panel"${App.cloud ? ' hidden' : ''}>
         <h2 class="panel-title">أين تُحفظ بياناتك؟</h2>
